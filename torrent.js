@@ -24,7 +24,9 @@ async function ensureClient() {
   client = new WebTorrent();
   client.on('error', (e) => { T.error = String(e && e.message || e); line('שגיאה: ' + T.error, 'err'); });
   // Streaming goes through the page's service worker (sw.js imports WebTorrent's worker for /webtorrent/ URLs).
-  const reg = await navigator.serviceWorker.ready;
+  if (!('serviceWorker' in navigator)) throw new Error('אין Service Worker בדפדפן הזה');
+  const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) =>
+    setTimeout(() => no(new Error('Service Worker לא עלה (נסה לרענן)')), 15000))]);
   if (!navigator.serviceWorker.controller) await new Promise((r) => {
     navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 3000);
   });

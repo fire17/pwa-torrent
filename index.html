@@ -159,6 +159,20 @@
 <div class="arrow" aria-hidden="true">⬇</div>
 
 <script>
+// WebTorrent 3.x calls Uint8Array toHex/fromHex/toBase64 (Safari 18.2+, Chrome 140+). Older iPhones and
+// Chromium lack them, so polyfill before the deferred torrent module loads. No-ops where native.
+(function () {
+  var U = Uint8Array, P = U.prototype, H = '0123456789abcdef';
+  if (!P.toHex) P.toHex = function () { var s = ''; for (var i = 0; i < this.length; i++) s += H[this[i] >> 4] + H[this[i] & 15]; return s; };
+  if (!U.fromHex) U.fromHex = function (h) {
+    if (typeof h !== 'string' || h.length % 2 || !/^[0-9a-fA-F]*$/.test(h)) throw new SyntaxError('invalid hex');
+    var a = new U(h.length / 2); for (var i = 0; i < a.length; i++) a[i] = parseInt(h.substr(2 * i, 2), 16); return a;
+  };
+  if (!P.toBase64) P.toBase64 = function () {
+    var s = ''; for (var i = 0; i < this.length; i += 0x8000) s += String.fromCharCode.apply(null, this.subarray(i, i + 0x8000)); return btoa(s);
+  };
+  if (!U.fromBase64) U.fromBase64 = function (b) { var s = atob(b), a = new U(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
+})();
 (function () {
   var VERSION = '0.1.0';
   var $ = function (id) { return document.getElementById(id); };
