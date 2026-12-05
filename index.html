@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>PWA Linux</title>
+<title>PWA Torrent</title>
 <meta name="theme-color" content="#0b0f14">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="PWA Linux">
+<meta name="apple-mobile-web-app-title" content="PWA Torrent">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -65,12 +65,22 @@
   #actions button[disabled] { opacity:.5; }
   #actionOut { margin-top:8px; font-size:14px; min-height:1.5em; color:var(--dim); white-space:pre-wrap; word-break:break-word; }
   #actionOut.ok { color:var(--fg); }
+  /* Torrent player */
+  #torrent { direction:ltr; }
+  #tForm { display:flex; gap:6px; }
+  #tMagnet { flex:1; min-width:0; font:14px ui-monospace,Menlo,monospace; color:var(--fg); background:#0d131b;
+    border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  #tVideo { width:100%; max-height:56vh; margin-top:10px; border-radius:8px; background:#000; }
+  #tLine { margin-top:8px; font-size:14px; color:var(--dim); direction:rtl; word-break:break-word; }
+  #tLine.ok { color:var(--ok); } #tLine.err { color:var(--warn); }
+  #tName { margin-top:6px; font-size:13px; color:var(--dim); word-break:break-all; }
+  .trow { display:flex; gap:8px; margin-top:8px; }
 </style>
 </head>
 <body>
 <header>
   <img src="icon.svg" alt="">
-  <h1>PWA Linux</h1>
+  <h1>PWA Torrent</h1>
 </header>
 
 <main>
@@ -86,6 +96,18 @@
     <div><b>האפליקציה עדיין לא מותקנת</b></div>
     <div class="muted">כדי להריץ את לינוקס, צריך להוסיף אותה למסך הבית</div>
     <div class="row" style="justify-content:center"><button class="primary" id="howBtn">איך מתקינים?</button></div>
+  </section>
+
+  <section id="torrent" class="card">
+    <form id="tForm" autocomplete="off">
+      <input id="tMagnet" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false"
+        placeholder="magnet:?xt=urn:btih:…" aria-label="magnet link">
+      <button class="primary" type="submit" aria-label="נגן">▶</button>
+    </form>
+    <video id="tVideo" controls playsinline preload="metadata" hidden></video>
+    <div id="tName"></div>
+    <div id="tLine" aria-live="polite"></div>
+    <div class="trow"><button type="button" id="tStop">עצור</button><button type="button" id="tSave" hidden></button></div>
   </section>
 
   <section class="card">
@@ -123,7 +145,7 @@
       <li>גוללים למטה ברשימה</li>
       <li>לוחצים על <b>הוספה למסך הבית</b>
         <span class="ico" aria-label="הוספה"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg></span></li>
-      <li>לוחצים <b>הוסף</b>, ופותחים את <b>PWA Linux</b> ממסך הבית</li>
+      <li>לוחצים <b>הוסף</b>, ופותחים את <b>PWA Torrent</b> ממסך הבית</li>
     </ol>
     <div id="otherSteps" hidden>
       <p>בתפריט הדפדפן בוחרים <b>התקנת אפליקציה</b> או <b>הוספה למסך הבית</b>, ואז פותחים ממסך הבית.</p>
@@ -138,7 +160,7 @@
 
 <script>
 (function () {
-  var VERSION = '0.2.0';
+  var VERSION = '0.1.0';
   var $ = function (id) { return document.getElementById(id); };
   var ua = navigator.userAgent || '';
   var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -204,5 +226,6 @@
 })();
 </script>
 <script src="linux.js" defer></script>
+<script type="module" src="torrent.js"></script>
 </body>
 </html>

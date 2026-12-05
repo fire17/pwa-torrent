@@ -1,0 +1,77 @@
+name: test-live
+# End-to-end test of the LIVE site with Playwright on the runner (iPhone 14 profile).
+# Runs after every successful Pages deploy, or by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Site to test
+        default: https://torrent.akeyo.io
+  workflow_run:
+    workflows: [pages]
+    types: [completed]
+permissions:
+  contents: read
+env:
+  PLAYWRIGHT_VERSION: 1.49.1
+jobs:
+  live:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # chrome   = Google Chrome (Chromium + H.264/AAC, the codecs Sintel.mp4 needs)
+        # chromium = Playwright's bundled Chromium (no proprietary codecs: expected to fail the mp4 check)
+        # webkit   = Playwright WebKit (closest to iOS Safari available on Linux; NOT iOS)
+        browser: [chrome, chromium, webkit]
+    env:
+      SITE: ${{ github.event.inputs.site || 'https://torrent.akeyo.io' }}
+      BROWSER: ${{ matrix.browser }}
+      OUT: out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright
+        run: |
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          case "$BROWSER" in
+            chrome)   npx playwright install-deps chromium; google-chrome --version ;;
+            chromium) npx playwright install --with-deps chromium ;;
+            webkit)   npx playwright install --with-deps webkit
+                      sudo apt-get install -y -qq gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-bad >/dev/null || true ;;
+          esac
+      - name: Wait for the CDN after a deploy
+        if: github.event_name == 'workflow_run'
+        run: sleep 60
+      - name: Site is up
+        run: |
+          curl -fsS -o /dev/null -w 'HTTP %{http_code} %{time_total}s\n' "$SITE/"
+          curl -fsS "$SITE/" | grep -o 'torrent\.[0-9a-f]\{7\}\.js' | head -1
+      - name: Live test (${{ matrix.browser }}, iPhone 14 profile)
+        run: node tests/live.mjs
+      - name: Summary
+        if: always()
+        run: |
+          f="out/result-$BROWSER.json"
+          [ -f "$f" ] || { echo "no result file" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          node -e '
+            const r = require(process.argv[1]);
+            const t = r.torrent, l = r.linux;
+            const rows = Object.entries(r.checks).map(([k, c]) => `| ${c.ok ? "✅" : "❌"} | ${k} |`).join("\n");
+            console.log(`## ${r.browser} ${r.version} — ${r.pass ? "PASS" : "FAIL"}\n\n| | check |\n|-|-|\n${rows}\n\n` +
+              `- time to first frame: ${t.timeToFirstFrameMs} ms · to 2 s: ${t.timeToPlay2sMs} ms · mode: ${t.mode} · peers: ${t.peers}\n` +
+              `- currentTime: ${t.currentTimeAtCheck} → ${t.currentTimeAfter4s} (4 s later) · video error: ${t.videoError} · app error: ${t.appError}\n` +
+              `- status line: ${t.statusLine}\n- linux: ${l.line} in ${l.ms} ms (app boot ${l.appBootMs} ms)\n` +
+              `- errors: ${r.errors.length ? r.errors.slice(0, 8).join(" / ") : "none"}`);
+          ' "$PWD/$f" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-${{ matrix.browser }}
+          path: out/
+          if-no-files-found: warn

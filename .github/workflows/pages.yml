@@ -14,6 +14,8 @@ env:
   XTERM_INTEGRITY: sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==
   FIT_VERSION: 0.11.0
   FIT_INTEGRITY: sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==
+  WEBTORRENT_VERSION: 3.0.21
+  WEBTORRENT_INTEGRITY: sha512-PFgLphma0dsUWmbWrZ016Cja+j+3D3DXuhk09A5u9qVAzH1T4Vj1VZd8j+zb8sDwPv7NA7+qgPtDEN4iFd6wdw==
 jobs:
   # Kernel + Alpine initramfs, keyed by the hash of linux/**.
   # Layer 1: GitHub Release `kernel-<hash12>` (permanent). Layer 2: actions/cache. Layer 3: compile.
@@ -112,11 +114,12 @@ jobs:
             got="sha512-$(openssl dgst -sha512 -binary "$4" | base64 -w0)"
             [ "$got" = "$3" ] || { echo "integrity mismatch for $1@$2: $got"; exit 1; }
           }
-          mkdir -p dl/v86 dl/xterm dl/fit
+          mkdir -p dl/v86 dl/xterm dl/fit dl/wt
           npmget v86 "$V86_VERSION" "$V86_INTEGRITY" dl/v86.tgz
           npmget @xterm/xterm "$XTERM_VERSION" "$XTERM_INTEGRITY" dl/xterm.tgz
           npmget @xterm/addon-fit "$FIT_VERSION" "$FIT_INTEGRITY" dl/fit.tgz
-          tar -xzf dl/v86.tgz -C dl/v86; tar -xzf dl/xterm.tgz -C dl/xterm; tar -xzf dl/fit.tgz -C dl/fit
+          npmget webtorrent "$WEBTORRENT_VERSION" "$WEBTORRENT_INTEGRITY" dl/wt.tgz
+          tar -xzf dl/v86.tgz -C dl/v86; tar -xzf dl/xterm.tgz -C dl/xterm; tar -xzf dl/fit.tgz -C dl/fit; tar -xzf dl/wt.tgz -C dl/wt
           B="https://raw.githubusercontent.com/copy/v86/$V86_BIOS_COMMIT/bios"
           curl -fsSL -o dl/seabios.bin "$B/seabios.bin"
           curl -fsSL -o dl/vgabios.bin "$B/vgabios.bin"
@@ -130,9 +133,18 @@ jobs:
           cp index.html manifest.webmanifest sw.js icon.svg icon-*.png CNAME .nojekyll _site/
           # Per-deploy script name: a stale service worker (cache-first, old versions match ignoring ?query)
           # can't serve an old linux.js to a new index.html when the path itself changes.
-          cp linux.js "_site/linux.${GITHUB_SHA::7}.js"
-          sed -i "s#src=\"linux.js\"#src=\"linux.${GITHUB_SHA::7}.js\"#" _site/index.html
-          grep -q "linux.${GITHUB_SHA::7}.js" _site/index.html
+          B="${GITHUB_SHA::7}"
+          cp linux.js "_site/linux.$B.js"
+          sed -i "s#src=\"linux.js\"#src=\"linux.$B.js\"#" _site/index.html
+          grep -q "linux.$B.js" _site/index.html
+          # Torrent player + WebTorrent (MIT), same per-deploy naming so a stale SW can't mix versions.
+          cp dl/wt/package/dist/webtorrent.min.js "_site/vendor/webtorrent.$B.min.js"
+          cp dl/wt/package/dist/sw.min.js "_site/vendor/webtorrent-sw.$B.min.js"
+          cp dl/wt/package/LICENSE _site/vendor/webtorrent-LICENSE.txt
+          sed "s#'./vendor/webtorrent.min.js'#'./vendor/webtorrent.$B.min.js'#" torrent.js > "_site/torrent.$B.js"
+          grep -q "webtorrent.$B.min.js" "_site/torrent.$B.js"
+          sed -i "s#src=\"torrent.js\"#src=\"torrent.$B.js\"#" _site/index.html
+          grep -q "torrent.$B.js" _site/index.html
           cp dl/v86/package/build/libv86.js dl/v86/package/build/v86.wasm dl/v86/package/build/v86-fallback.wasm _site/v86/
           cp dl/v86/package/LICENSE _site/v86/LICENSE.txt
           cp dl/seabios.bin dl/vgabios.bin _site/v86/
