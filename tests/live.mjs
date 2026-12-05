@@ -33,12 +33,20 @@ try {
     const ctx = await browser.newContext(ctxOpts);
     const page = await ctx.newPage();
     page.on('pageerror', (e) => R.errors.push('pageerror: ' + e.message));
-    page.on('console', (m) => { if (m.type() === 'error') R.errors.push('console: ' + m.text().slice(0, 300)); });
+    R.console = [];
+    page.on('console', (m) => {
+      const s = m.type() + ': ' + m.text().slice(0, 300);
+      if (R.console.length < 80) R.console.push(s);
+      if (m.type() === 'error') R.errors.push('console ' + s);
+    });
+    page.on('requestfailed', (q) => R.errors.push('requestfailed: ' + q.url().slice(0, 160) + ' ' + (q.failure() && q.failure().errorText)));
+    page.on('response', (r) => { if (r.status() >= 400) R.errors.push('HTTP ' + r.status() + ' ' + r.url().slice(0, 160)); });
     const tNav = Date.now();
     await page.goto(SITE + '/', { waitUntil: 'load', timeout: 60000 });
     R.torrent.ver = await page.textContent('#ver');
     await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 20000 })
       .then(() => { R.torrent.swControlled = true; }).catch(() => { R.torrent.swControlled = false; });
+    check('sw-controls-page-on-first-visit', R.torrent.swControlled);
     await shot(page, '1-home');
     await noHScroll(page, 'home');
     // The iPhone UA opens the "add to home screen" sheet; close it like a user would, then press play.
@@ -77,9 +85,11 @@ try {
     const t1 = last ? last.t : 0;
     await sleep(4000);
     const after = await page.evaluate(() => {
-      const v = document.getElementById('tVideo');
-      return { t: v.currentTime, line: document.getElementById('tLine').textContent, mode: window.pwaTorrent.mode };
+      const v = document.getElementById('tVideo'), T = window.pwaTorrent || {};
+      return { t: v.currentTime, line: document.getElementById('tLine').textContent, mode: T.mode,
+        appLog: T.log || null, warnings: T.warnings || null, appSwControlled: T.swControlled };
     });
+    R.torrent.appLog = after.appLog; R.torrent.wtWarnings = after.warnings; R.torrent.appSwControlled = after.appSwControlled;
     await shot(page, '3-after');
     const peers = /עמיתים (\d+)/.exec(after.line);
     Object.assign(R.torrent, {
@@ -127,6 +137,6 @@ try {
   R.finished = new Date().toISOString();
   R.pass = Object.values(R.checks).every((c) => c.ok);
   fs.writeFileSync(`${OUT}/result-${BROWSER}.json`, JSON.stringify(R, null, 2));
-  console.log(JSON.stringify({ browser: BROWSER, version: R.version, pass: R.pass, torrent: { ...R.torrent, samples: undefined }, linux: R.linux, errors: R.errors.slice(0, 20) }, null, 2));
+  console.log(JSON.stringify({ browser: BROWSER, version: R.version, pass: R.pass, torrent: { ...R.torrent, samples: undefined }, linux: R.linux, errors: R.errors.slice(0, 25), console: (R.console || []).slice(0, 25) }, null, 2));
   process.exit(R.pass ? 0 : 1);
 }

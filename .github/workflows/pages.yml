@@ -157,7 +157,8 @@ jobs:
           # /g: sw.js has several __BUILD__ on one line (SHELL list); a missed one = 404 = SW never installs.
           sed -i "s/__BUILD__/${GITHUB_SHA::7}/g" _site/sw.js
           sed -i "s/__BUILD__/${GITHUB_SHA::7}/g" _site/index.html
-          if grep -n '__BUILD__' _site/sw.js _site/index.html; then echo "unreplaced __BUILD__"; exit 1; fi
+          sed -i "s/__BUILD__/${GITHUB_SHA::7}/g" _site/torrent.*.js
+          if grep -rIn '__BUILD__' _site; then echo "unreplaced __BUILD__ in _site"; exit 1; fi
           # Every file the SW precaches must exist, or cache.addAll rejects and the SW never activates.
           node -e '
             const fs = require("fs"), s = fs.readFileSync("_site/sw.js", "utf8");

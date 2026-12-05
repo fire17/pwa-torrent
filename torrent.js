@@ -14,7 +14,8 @@ export const SINTEL =
   '&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F&xs=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fsintel.torrent';
 
 let client = null, server = null, current = null, ticker = null;
-const T = window.pwaTorrent = { state: 'idle', mode: null, file: null, error: null }; // read by tests
+const T = window.pwaTorrent = { state: 'idle', mode: null, file: null, error: null, warnings: [], log: [] }; // read by tests
+const note = (s) => { T.log.push(Math.round(performance.now()) + 'ms ' + s); if (T.log.length > 60) T.log.shift(); };
 
 function line(text, cls) { const el = $('tLine'); el.textContent = text; el.className = cls || ''; }
 const mb = (n) => (n / 1048576).toFixed(1);
@@ -22,15 +23,19 @@ const mb = (n) => (n / 1048576).toFixed(1);
 async function ensureClient() {
   if (client) return;
   client = new WebTorrent();
-  client.on('error', (e) => { T.error = String(e && e.message || e); line('שגיאה: ' + T.error, 'err'); });
+  client.on('error', (e) => { T.error = String(e && e.message || e); note('client error: ' + T.error); line('שגיאה: ' + T.error, 'err'); });
+  client.on('warning', (e) => { const w = String(e && e.message || e); note('client warning: ' + w); if (T.warnings.length < 30) T.warnings.push(w); });
   // Streaming goes through the page's service worker (sw.js imports WebTorrent's worker for /webtorrent/ URLs).
   if (!('serviceWorker' in navigator)) throw new Error('אין Service Worker בדפדפן הזה');
   const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) =>
     setTimeout(() => no(new Error('Service Worker לא עלה (נסה לרענן)')), 15000))]);
-  if (!navigator.serviceWorker.controller) await new Promise((r) => {
+  note('sw ready, controller=' + !!navigator.serviceWorker.controller);
+  if (!navigator.serviceWorker.controller) await new Promise((r) => {   // first visit: wait for clients.claim()
     navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 3000);
   });
+  T.swControlled = !!navigator.serviceWorker.controller;
   server = client.createServer({ controller: reg });
+  note('server created, controlled=' + T.swControlled);
 }
 
 function pick(files) {
@@ -49,8 +54,10 @@ async function play(magnet) {
   line('מתחבר…');
   try { await ensureClient(); } catch (e) { T.error = e.message; line('שגיאה: ' + e.message, 'err'); return; }
   const video = $('tVideo');
-  client.add(magnet, { announce: TRACKERS }, (t) => {
+  note('add magnet');
+  const added = client.add(magnet, { announce: TRACKERS }, (t) => {
     current = t;
+    note('metadata: ' + t.files.length + ' files, peers ' + t.numPeers);
     const f = pick(t.files);
     if (!f) { T.state = 'novideo'; line('אין קובץ וידאו בטורנט הזה', 'err'); return; }
     T.file = { name: f.name, length: f.length };
@@ -82,6 +89,11 @@ async function play(magnet) {
     ticker = setInterval(() => line(stats(t) + (T.mode === 'blob' ? ' · נגן אחרי הורדה' : '')), 1000);
     t.on('done', () => line(stats(t) + ' · הושלם ✓', 'ok'));
   });
+  current = added;                                              // so stop() can destroy it before metadata
+  added.on('warning', (e) => note('torrent warning: ' + (e && e.message || e)));
+  added.on('error', (e) => { T.error = String(e && e.message || e); note('torrent error: ' + T.error); line('שגיאה: ' + T.error, 'err'); });
+  added.once('wire', () => note('first peer wire'));
+  added.once('download', () => note('first bytes'));
 }
 
 function saveWhenDone(t, f) {
