@@ -1,0 +1,164 @@
+name: pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+env:
+  V86_VERSION: 0.5.494
+  V86_INTEGRITY: sha512-ADC7I/RMC7u/FSgYv8d68I3DkL2+drxalZsjMXKqJ/XIbM62KvHvk4mFAjavloQSH0svkFY72EUzg5RM34BQug==
+  V86_BIOS_COMMIT: 3d290f2fcdde31e41a70374fc87fc6ba19bc6849
+  SEABIOS_SHA256: 73e3f359102e3a9982c35fce98eb7cd08f18303ac7f1ba6ebfbe6cdc1c244d98
+  VGABIOS_SHA256: a4bc0d80cc3ca028c73dafa8fee396b8d054ce87ebd8abfbd31b06b437607880
+  XTERM_VERSION: 6.0.0
+  XTERM_INTEGRITY: sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==
+  FIT_VERSION: 0.11.0
+  FIT_INTEGRITY: sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==
+jobs:
+  # Kernel + Alpine initramfs, keyed by the hash of linux/**.
+  # Layer 1: GitHub Release `kernel-<hash12>` (permanent). Layer 2: actions/cache. Layer 3: compile.
+  # Only this job may write (to create the release).
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.key.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute kernel key
+        id: key
+        run: |
+          H='${{ hashFiles('linux/**') }}'
+          echo "tag=kernel-${H:0:12}" >> "$GITHUB_OUTPUT"
+          echo "key=linux-$H" >> "$GITHUB_OUTPUT"
+          echo "kernel tag: kernel-${H:0:12}"
+
+      - name: Try pinned release
+        id: rel
+        run: |
+          mkdir -p linux-out
+          if gh release download "${{ steps.key.outputs.tag }}" -D linux-out 2>/dev/null \
+             && (cd linux-out && sha256sum -c bzImage.sha256); then
+            echo "hit=true" >> "$GITHUB_OUTPUT"; echo "release hit: compile skipped"
+          else
+            rm -rf linux-out; echo "hit=false" >> "$GITHUB_OUTPUT"; echo "release missing"
+          fi
+
+      - name: Cache Linux build
+        if: steps.rel.outputs.hit != 'true'
+        id: linuxcache
+        uses: actions/cache@v4
+        with:
+          path: linux-out
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Build i386 kernel + Alpine initramfs
+        if: steps.rel.outputs.hit != 'true' && steps.linuxcache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential bc flex bison libelf-dev cpio xz-utils >/dev/null
+          time ./linux/build.sh "$PWD/linux-out"
+
+      - name: Publish release
+        if: steps.rel.outputs.hit != 'true'
+        run: |
+          set -euo pipefail
+          cd linux-out
+          sha256sum bzImage > bzImage.sha256
+          cat bzImage.sha256
+          gh release create "${{ steps.key.outputs.tag }}" bzImage bzImage.sha256 BUILDINFO kernel.config \
+            --target "$GITHUB_SHA" --title "${{ steps.key.outputs.tag }}" \
+            --notes "Prebuilt i386 bzImage for PWA Linux: $(cat BUILDINFO). Built by CI from linux/ at $GITHUB_SHA. Key = hash of linux/**."
+
+  deploy:
+    needs: kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      actions: write      # only for the self-dispatch fallback below
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch kernel from release (sha256-verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "${{ needs.kernel.outputs.tag }}" -D linux-out
+          (cd linux-out && sha256sum -c bzImage.sha256)
+
+      - name: Fetch pinned emulator files (checksum-verified)
+        run: |
+          set -euo pipefail
+          npmget() { # name version integrity dest
+            local url got
+            url="https://registry.npmjs.org/$1/-/$(basename "$1")-$2.tgz"
+            curl -fsSL -o "$4" "$url"
+            got="sha512-$(openssl dgst -sha512 -binary "$4" | base64 -w0)"
+            [ "$got" = "$3" ] || { echo "integrity mismatch for $1@$2: $got"; exit 1; }
+          }
+          mkdir -p dl/v86 dl/xterm dl/fit
+          npmget v86 "$V86_VERSION" "$V86_INTEGRITY" dl/v86.tgz
+          npmget @xterm/xterm "$XTERM_VERSION" "$XTERM_INTEGRITY" dl/xterm.tgz
+          npmget @xterm/addon-fit "$FIT_VERSION" "$FIT_INTEGRITY" dl/fit.tgz
+          tar -xzf dl/v86.tgz -C dl/v86; tar -xzf dl/xterm.tgz -C dl/xterm; tar -xzf dl/fit.tgz -C dl/fit
+          B="https://raw.githubusercontent.com/copy/v86/$V86_BIOS_COMMIT/bios"
+          curl -fsSL -o dl/seabios.bin "$B/seabios.bin"
+          curl -fsSL -o dl/vgabios.bin "$B/vgabios.bin"
+          echo "$SEABIOS_SHA256  dl/seabios.bin" | sha256sum -c -
+          echo "$VGABIOS_SHA256  dl/vgabios.bin" | sha256sum -c -
+
+      - name: Assemble site
+        run: |
+          set -euo pipefail
+          mkdir -p _site/v86 _site/vendor
+          cp index.html manifest.webmanifest sw.js icon.svg icon-*.png CNAME .nojekyll _site/
+          # Per-deploy script name: a stale service worker (cache-first, old versions match ignoring ?query)
+          # can't serve an old linux.js to a new index.html when the path itself changes.
+          cp linux.js "_site/linux.${GITHUB_SHA::7}.js"
+          sed -i "s#src=\"linux.js\"#src=\"linux.${GITHUB_SHA::7}.js\"#" _site/index.html
+          grep -q "linux.${GITHUB_SHA::7}.js" _site/index.html
+          cp dl/v86/package/build/libv86.js dl/v86/package/build/v86.wasm dl/v86/package/build/v86-fallback.wasm _site/v86/
+          cp dl/v86/package/LICENSE _site/v86/LICENSE.txt
+          cp dl/seabios.bin dl/vgabios.bin _site/v86/
+          cp linux-out/bzImage linux-out/BUILDINFO _site/v86/
+          cp linux-out/kernel.config _site/v86/kernel.config.txt
+          cp dl/xterm/package/lib/xterm.js dl/xterm/package/css/xterm.css _site/vendor/
+          cp dl/fit/package/lib/addon-fit.js _site/vendor/
+          cp dl/xterm/package/LICENSE _site/vendor/xterm-LICENSE.txt
+          # Fresh service-worker caches on every deploy.
+          sed -i "s/__BUILD__/${GITHUB_SHA::7}/" _site/sw.js
+          sed -i "s/__BUILD__/${GITHUB_SHA::7}/" _site/index.html
+          (cd _site && find . -type f -printf '%s\t%p\n' | sort -k2 && du -sh .)
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+      # Push-triggered Pages deploys sometimes fail with GitHub's generic "Deployment failed, try again later"
+      # (cause unknown); a fresh workflow_dispatch run has always succeeded. Dispatch ONE retry, only for push runs,
+      # so a dispatched run can never re-dispatch itself.
+      - name: Fallback - dispatch a fresh run
+        if: failure() && github.event_name == 'push' && steps.deploy.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --ref "${{ github.ref_name }}"

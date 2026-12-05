@@ -1,0 +1,28 @@
+#!/bin/sh
+# PID 1 inside the browser VM: Alpine userland in an initramfs, console on ttyS0.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root TERM=xterm-256color
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /run
+hostname pwalinux
+ip link set lo up 2>/dev/null
+# Network: v86 always emulates an ne2k PCI card (eth0). With no backend configured on the page there is
+# no DHCP server, so udhcpc gives up quickly in the background and never delays the shell.
+if ip link show eth0 >/dev/null 2>&1; then
+  ip link set eth0 up
+  ( udhcpc -i eth0 -n -q -t 3 -T 2 -s /usr/share/udhcpc/default.script >/dev/null 2>&1 & )
+fi
+# Terminal size comes from the page via the kernel cmdline (unknown params become env vars).
+[ -n "$COLS" ] && stty -F /dev/ttyS0 cols "$COLS" rows "${ROWS:-24}" 2>/dev/null
+printf '\r\nWelcome to PWA Linux — %s, kernel %s\r\n\r\n' "$(. /etc/os-release; echo "$PRETTY_NAME")" "$(uname -r)" > /dev/ttyS0
+cd /root
+while :; do
+  setsid sh -c 'exec sh -l <>/dev/ttyS0 >&0 2>&0'
+  sleep 1
+done

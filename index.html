@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PWA Linux</title>
+<meta name="theme-color" content="#0b0f14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PWA Linux">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  :root { --bg:#0b0f14; --fg:#e6edf3; --dim:#8b97a5; --card:#151b23; --line:#263040; --ok:#3fb950; --warn:#d29922; --accent:#58a6ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  body { padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:10px; padding:16px 0 8px; }
+  header img { width:32px; height:32px; border-radius:8px; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  main { flex:1; display:flex; flex-direction:column; gap:12px; max-width:520px; width:100%; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; }
+  .status { display:flex; align-items:center; gap:10px; font-size:15px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--dim); flex:none; }
+  .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); }
+  .check { font-size:64px; line-height:1; color:var(--ok); text-align:center; margin:8px 0 4px; }
+  .center { text-align:center; }
+  .muted { color:var(--dim); font-size:14px; }
+  code { font-family:ui-monospace,Menlo,monospace; font-size:13px; direction:ltr; unicode-bidi:embed; }
+  /* install sheet */
+  #sheet { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:flex-end; justify-content:center; z-index:10; }
+  #sheet.show { display:flex; }
+  #sheet .panel { background:var(--card); border:1px solid var(--line); border-bottom:none;
+    border-radius:18px 18px 0 0; width:100%; max-width:520px; padding:20px 18px calc(20px + env(safe-area-inset-bottom)); }
+  #sheet h2 { margin:0 0 4px; font-size:19px; }
+  ol { padding-inline-start:22px; margin:12px 0; }
+  ol li { margin:10px 0; }
+  .ico { display:inline-flex; vertical-align:middle; width:26px; height:26px; border-radius:6px;
+    background:#1f2a37; align-items:center; justify-content:center; margin:0 2px; }
+  .ico svg { width:18px; height:18px; stroke:var(--accent); fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .arrow { position:fixed; bottom:calc(6px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    font-size:28px; color:var(--accent); animation:bob 1.2s ease-in-out infinite; z-index:11; display:none; }
+  #sheet.show.ios-safari ~ .arrow { display:block; }
+  @keyframes bob { 50% { transform:translate(-50%,6px); } }
+  button { font:inherit; border:0; border-radius:10px; padding:10px 14px; background:#1f2a37; color:var(--fg); }
+  button.primary { background:var(--accent); color:#04111f; font-weight:600; }
+  .row { display:flex; gap:8px; justify-content:flex-end; margin-top:8px; }
+  [hidden] { display:none !important; }
+  /* Linux terminal */
+  #linuxBox { padding:10px; direction:ltr; }
+  #term { width:100%; height:min(56vh, 460px); background:#05080c; border-radius:8px; overflow:hidden; padding:4px; }
+  #term .xterm { height:100%; }
+  #termForm { display:flex; gap:6px; margin-top:8px; }
+  #termInput { flex:1; min-width:0; font:16px ui-monospace,Menlo,monospace; color:var(--fg); background:#0d131b;
+    border:1px solid var(--line); border-radius:8px; padding:8px 10px; direction:ltr; }
+  #keys { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
+  #keys button { font:13px ui-monospace,Menlo,monospace; padding:6px 10px; }
+  #bootInfo { margin-top:6px; text-align:left; }
+  /* Actions (run predefined commands silently) */
+  #actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  #actions button { font-size:14px; padding:8px 12px; }
+  #actions button[disabled] { opacity:.5; }
+  #actionOut { margin-top:8px; font-size:14px; min-height:1.5em; color:var(--dim); white-space:pre-wrap; word-break:break-word; }
+  #actionOut.ok { color:var(--fg); }
+</style>
+</head>
+<body>
+<header>
+  <img src="icon.svg" alt="">
+  <h1>PWA Linux</h1>
+</header>
+
+<main>
+  <!-- Installed view -->
+  <section id="installed" class="card center" hidden>
+    <div class="check" aria-hidden="true">✓</div>
+    <div><b>האפליקציה מותקנת ועובדת</b></div>
+    <div class="muted">נפתחה ממסך הבית</div>
+  </section>
+
+  <!-- Not-installed view (in a normal browser tab) -->
+  <section id="browser" class="card center" hidden>
+    <div><b>האפליקציה עדיין לא מותקנת</b></div>
+    <div class="muted">כדי להריץ את לינוקס, צריך להוסיף אותה למסך הבית</div>
+    <div class="row" style="justify-content:center"><button class="primary" id="howBtn">איך מתקינים?</button></div>
+  </section>
+
+  <section class="card">
+    <div class="status"><span class="dot" id="pwaDot"></span><span id="pwaLine">בודק התקנה…</span></div>
+    <div class="status" style="margin-top:8px"><span class="dot" id="linuxDot"></span><span id="linuxLine">לינוקס: לא הופעל</span></div>
+    <div id="linuxCtl" hidden>
+      <div id="actions"><button type="button" id="termToggle" aria-expanded="false" aria-controls="linuxBox">טרמינל</button></div>
+      <div id="actionOut" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section id="linuxBox" class="card" hidden>
+    <div id="term" aria-label="Linux terminal"></div>
+    <form id="termForm" autocomplete="off">
+      <input id="termInput" type="text" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false"
+        enterkeyhint="send" placeholder="command…" aria-label="command">
+      <button class="primary" type="submit">⏎</button>
+    </form>
+    <div id="keys"><button type="button" data-k="tab">Tab</button><button type="button" data-k="ctrlc">^C</button><button type="button" data-k="ctrld">^D</button><button type="button" data-k="esc">Esc</button><button type="button" data-k="up">↑</button><button type="button" data-k="down">↓</button></div>
+    <div class="muted" id="bootInfo"></div>
+  </section>
+
+  <p class="muted center" id="ver"></p>
+</main>
+
+<!-- Install sheet -->
+<div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="panel">
+    <h2 id="sheetTitle">הוספה למסך הבית</h2>
+    <div class="muted" id="sheetSub">האפליקציה עובדת רק כשפותחים אותה ממסך הבית.</div>
+    <ol id="iosSteps">
+      <li>לוחצים על כפתור השיתוף
+        <span class="ico" aria-label="שיתוף"><svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 11v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/></svg></span>
+        (הריבוע עם החץ, בסרגל של ספארי)</li>
+      <li>גוללים למטה ברשימה</li>
+      <li>לוחצים על <b>הוספה למסך הבית</b>
+        <span class="ico" aria-label="הוספה"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg></span></li>
+      <li>לוחצים <b>הוסף</b>, ופותחים את <b>PWA Linux</b> ממסך הבית</li>
+    </ol>
+    <div id="otherSteps" hidden>
+      <p>בתפריט הדפדפן בוחרים <b>התקנת אפליקציה</b> או <b>הוספה למסך הבית</b>, ואז פותחים ממסך הבית.</p>
+    </div>
+    <div class="row">
+      <button id="installBtn" class="primary" hidden>התקנה</button>
+      <button id="closeBtn">סגור</button>
+    </div>
+  </div>
+</div>
+<div class="arrow" aria-hidden="true">⬇</div>
+
+<script>
+(function () {
+  var VERSION = '0.2.0';
+  var $ = function (id) { return document.getElementById(id); };
+  var ua = navigator.userAgent || '';
+  var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var isIOSSafari = isIOS && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+
+  function isStandalone() {
+    if (window.navigator.standalone === true) return true; // iOS home-screen
+    try {
+      return ['standalone', 'fullscreen', 'minimal-ui'].some(function (m) {
+        return window.matchMedia('(display-mode: ' + m + ')').matches;
+      });
+    } catch (e) { return false; }
+  }
+
+  var deferredPrompt = null;
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault(); deferredPrompt = e; $('installBtn').hidden = false;
+  });
+  $('installBtn').addEventListener('click', function () {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    deferredPrompt.userChoice.finally(function () { deferredPrompt = null; $('installBtn').hidden = true; });
+  });
+
+  function openSheet() { $('sheet').classList.add('show'); }
+  function closeSheet() { $('sheet').classList.remove('show'); }
+  $('closeBtn').addEventListener('click', closeSheet);
+  $('howBtn').addEventListener('click', openSheet);
+  $('sheet').addEventListener('click', function (e) { if (e.target === $('sheet')) closeSheet(); });
+
+  function render() {
+    var installed = isStandalone();
+    $('installed').hidden = !installed;
+    $('browser').hidden = installed;
+    $('pwaDot').className = 'dot ' + (installed ? 'ok' : 'warn');
+    $('pwaLine').textContent = installed ? 'מותקן כאפליקציה ✓' : 'פתוח בדפדפן, לא מותקן';
+    if (installed) {
+      closeSheet();
+      document.dispatchEvent(new CustomEvent('pwa-installed'));
+    } else {
+      if (isIOSSafari) $('sheet').classList.add('ios-safari');
+      $('iosSteps').hidden = !isIOS;
+      $('otherSteps').hidden = isIOS;
+      if (isIOS && !isIOSSafari) $('sheetSub').textContent = 'באייפון, הכי טוב לפתוח את הקישור בספארי.';
+      openSheet();
+    }
+  }
+
+  window.pwaIsStandalone = isStandalone;
+  try { window.matchMedia('(display-mode: standalone)').addEventListener('change', render); } catch (e) {}
+  render();
+  $('ver').textContent = 'v' + VERSION + ' (__BUILD__)' + (isIOS ? ' · iOS' : '');
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+  }
+
+  // Linux status hook, driven by linux.js (v86 WebAssembly emulator).
+  window.pwaLinuxStatus = function (state, text) {
+    $('linuxDot').className = 'dot ' + (state === 'running' ? 'ok' : state === 'booting' ? 'warn' : '');
+    $('linuxLine').textContent = text;
+  };
+})();
+</script>
+<script src="linux.js" defer></script>
+</body>
+</html>
