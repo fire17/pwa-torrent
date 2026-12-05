@@ -57,10 +57,17 @@ try {
           verr: v.error && (v.error.code + ' ' + v.error.message), state: T.state, mode: T.mode, err: T.error,
           file: T.file, firstFrameMs: T.firstFrameMs, line: document.getElementById('tLine').textContent };
       });
-      // Autoplay can be refused (no gesture survived the async magnet resolve): tap play like an iPhone user.
-      if (last.paused && last.rs >= 2 && !autoplayNudged) {
+      // Autoplay can be refused (no gesture survived the async magnet resolve): tap the video like an iPhone user.
+      // Recorded as autoplayNudged / mutedFallback so the report says exactly what was needed.
+      if (last.paused && last.src && last.state === 'streaming' && !autoplayNudged && Date.now() - tClick > 3000) {
         autoplayNudged = true;
-        await page.evaluate(() => document.getElementById('tVideo').play().catch(() => {}));
+        await page.tap('#tVideo').catch(() => page.click('#tVideo').catch(() => {}));
+        await sleep(1000);
+        const still = await page.evaluate(() => document.getElementById('tVideo').paused);
+        if (still) {
+          R.torrent.mutedFallback = true;
+          await page.evaluate(() => { const v = document.getElementById('tVideo'); v.muted = true; return v.play().catch((e) => String(e)); });
+        }
       }
       if (firstPlayMs == null && last.t > 0) firstPlayMs = Date.now() - tClick;
       if (samples.length < 400) samples.push([Date.now() - tClick, +last.t.toFixed(2), last.rs, last.mode]);
